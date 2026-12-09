@@ -1,0 +1,29 @@
+{
+  "name": "@jalat/map-web-admin",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "description": "Admin web UI for the Jalat map platform (API keys, datasets, common places)",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview",
+    "test": "vitest run",
+    "test:e2e": "playwright test"
+  },
+  "dependencies": {
+    "@fontsource/noto-sans": "5.3.1",
+    "@fontsource/noto-sans-khmer": "5.3.1",
+    "maplibre-gl": "6.21.0"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.65.2",
+    "typescript": "7.0.2",
+    "vite": "8.4.2",
+    "vitest": "5.1.2",
+    "@types/node": "22.20.7"
+  },
+  "engines": {
+    "node": "^20.19.0 || >=22.12.0"
+  }
+}
