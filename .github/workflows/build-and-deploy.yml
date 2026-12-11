@@ -1,14 +1,22 @@
 name: Build and deploy (reusable)
 
 # Called by development.yml and production.yml. Tests, builds map-web-admin for linux/amd64, pushes it to
-# Huawei SWR (tags: commit sha and latest), then asks the environment's Swarm node to run that sha:
-#   /opt/jalat-map/deploy/scripts/deploy.sh --set web-admin=<sha>
+# Huawei SWR (tags: the release tag, commit sha and latest), then asks the environment's Swarm node to run it:
+#   /opt/jalat-map/deploy/scripts/deploy.sh --set web-admin=<release tag>
+#
+# Releases are git tags, each checked against its environment's branch before anything is built:
+#   vX.Y.Z-dev.N  development   (the commit must be on `development`)
+#   vX.Y.Z-rc.N   uat           (on `uat`)
+#   vX.Y.Z        production    (on `master`)
+# After a successful deploy it publishes the tag's GitHub Release, with notes from the commit
+# messages since the previous release of the same kind (scripts/release-notes.sh; -dev and -rc
+# tags are pre-releases).
 # The node, its settings, secrets and the stack file belong to jalat-map-config; this repository
 # only chooses its own image version. New environment variables or secrets for this component go
 # into the platform's deploy/stack.yml first, and are deployed before the release that needs them.
 #
 # Rollback: re-run the deploy job of an earlier successful run, or on the node
-#   /opt/jalat-map/deploy/scripts/deploy.sh --set web-admin=<older sha>   (--show lists the history)
+#   /opt/jalat-map/deploy/scripts/deploy.sh --set web-admin=<earlier release tag>   (--show lists the history)
 
 on:
   workflow_call:
@@ -27,8 +35,37 @@ on:
       username:          { required: true }
       private_key:       { required: true }
 
+permissions:
+  contents: read
+
 jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Check the release tag
+        env:
+          ENVIRONMENT: ${{ inputs.environment }}
+          REF_TYPE: ${{ github.ref_type }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          case "$ENVIRONMENT" in
+            development) BRANCH=development; PATTERN='^v[0-9]+\.[0-9]+\.[0-9]+-dev\.[0-9]+$' ;;
+            uat)         BRANCH=uat;         PATTERN='^v[0-9]+\.[0-9]+\.[0-9]+-rc\.[0-9]+$' ;;
+            production)  BRANCH=master;      PATTERN='^v[0-9]+\.[0-9]+\.[0-9]+$' ;;
+            *) echo "::error::Unknown environment $ENVIRONMENT"; exit 1 ;;
+          esac
+          [[ "$REF_TYPE" == tag ]] || { echo "::error::Deploys run from a release tag, not the branch $TAG"; exit 1; }
+          [[ "$TAG" =~ $PATTERN ]] || { echo "::error::$TAG is not a $ENVIRONMENT release tag ($PATTERN)"; exit 1; }
+          git fetch --no-tags origin "$BRANCH"
+          git merge-base --is-ancestor HEAD FETCH_HEAD \
+            || { echo "::error::$TAG ($(git rev-parse --short HEAD)) is not on $BRANCH: merge first, then tag"; exit 1; }
+          echo "$TAG ($(git rev-parse --short HEAD)) is on $BRANCH"
+
   test:
+    needs: verify
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -62,6 +99,7 @@ jobs:
           platforms: linux/amd64
           push: true
           tags: |
+            ${{ secrets.registry }}/${{ secrets.swr_org_name }}/map-web-admin:${{ github.ref_name }}
             ${{ secrets.registry }}/${{ secrets.swr_org_name }}/map-web-admin:${{ github.sha }}
             ${{ secrets.registry }}/${{ secrets.swr_org_name }}/map-web-admin:latest
           cache-from: type=gha,scope=${{ inputs.environment }}-map-web-admin
@@ -72,14 +110,14 @@ jobs:
     runs-on: ubuntu-latest
     environment: ${{ inputs.environment }}
     steps:
-      - name: Deploy ${{ github.sha }} to ${{ inputs.environment }}
+      - name: Deploy ${{ github.ref_name }} to ${{ inputs.environment }}
         env:
           PRIVATE_KEY: ${{ secrets.private_key }}
           TARGET: ${{ secrets.username }}@${{ secrets.hostname }}
           SWR_USER: ${{ secrets.region }}@${{ secrets.access_key_id }}
           SWR_LOGIN_KEY: ${{ secrets.swr_login_key }}
           REGISTRY_HOST: ${{ secrets.registry }}
-          SHA: ${{ github.sha }}
+          TAG: ${{ github.ref_name }}
         run: |
           install -m 600 /dev/null private_key && printf '%s\n' "$PRIVATE_KEY" > private_key
           SSH="ssh -o StrictHostKeyChecking=accept-new -i private_key $TARGET"
@@ -87,7 +125,33 @@ jobs:
           printf '%s' "$SWR_LOGIN_KEY" | $SSH "docker login -u '$SWR_USER' --password-stdin '$REGISTRY_HOST'"
           # Changes only this component's version; the platform's deploy.sh checks the image,
           # waits for the rollout and fails (recording nothing) if Swarm rolled it back.
-          $SSH "/opt/jalat-map/deploy/scripts/deploy.sh --set web-admin=$SHA"
+          $SSH "/opt/jalat-map/deploy/scripts/deploy.sh --set web-admin=$TAG"
       - name: Remove the key
         if: always()
         run: rm -f private_key
+
+  release:
+    needs: deploy
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Publish the release notes
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+          ENVIRONMENT: ${{ inputs.environment }}
+        run: |
+          git fetch --force --tags origin   # every earlier release tag, to find the previous one
+          scripts/release-notes.sh "$TAG" > notes.md
+          { echo "## $TAG deployed to $ENVIRONMENT"; echo; cat notes.md; } >> "$GITHUB_STEP_SUMMARY"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release edit "$TAG" --notes-file notes.md   # a redeploy of the same tag
+          elif [[ "$ENVIRONMENT" == production ]]; then
+            gh release create "$TAG" --verify-tag --title "$TAG" --notes-file notes.md --latest
+          else
+            gh release create "$TAG" --verify-tag --title "$TAG" --notes-file notes.md --prerelease
+          fi

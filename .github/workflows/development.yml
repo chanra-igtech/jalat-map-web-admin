@@ -1,6 +1,6 @@
 name: CICD Workflow - Development
 
-# Every push to `development`: test, build, push to the dev SWR, deploy to the dev Swarm node.
+# Every tag vX.Y.Z-dev.N (on `development`): test, build, push to the dev SWR, deploy to the dev Swarm node.
 # The steps are in build-and-deploy.yml. Repository secrets (names as in the other Jalat services):
 #   DEV_REGISTRY, DEV_SWR_ORG_NAME, DEV_REGION, DEV_ACCESS_KEY_ID, DEV_SWR_LOGIN_KEY   SWR
 #   DEV_HOSTNAME, DEV_USERNAME, DEV_HUAWEI_PRIVATE_KEY                                  ssh to the dev node
@@ -8,8 +8,8 @@ name: CICD Workflow - Development
 
 on:
   push:
-    branches: [development]
-  workflow_dispatch:
+    tags: ['v*.*.*-dev.*']
+  workflow_dispatch:   # run it on a tag ("Use workflow from" → Tags) to redeploy that release
 
 concurrency:
   group: development
@@ -17,6 +17,8 @@ concurrency:
 
 jobs:
   build_and_deploy:
+    permissions:
+      contents: write   # the GitHub Release with the release notes
     uses: ./.github/workflows/build-and-deploy.yml
     with:
       environment: development

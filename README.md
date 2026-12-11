@@ -88,18 +88,25 @@ e2e/                 Playwright tests
 
 ## Deploy
 
-Pushing to `development`, `uat` or `master` runs `.github/workflows/build-and-deploy.yml`:
+Releases are git tags. Merge first, then tag the merged commit and push the tag:
 
-1. Unit tests and build.
-2. Push `map-web-admin:<sha>` and `:latest` to Huawei SWR.
-3. On the environment's Swarm node: `deploy.sh --set web-admin=<sha>`.
+| Tag | Deploys to | The commit must be on |
+|---|---|---|
+| `v1.4.0-dev.1`, `-dev.2`, ... | dev server | `development` |
+| `v1.4.0-rc.1`, `-rc.2`, ... | UAT server | `uat` |
+| `v1.4.0` | production | `master` |
+
+```bash
+git switch development && git pull
+git tag -a v1.4.0-dev.1 -m "v1.4.0-dev.1" && git push origin v1.4.0-dev.1
+```
+
+- Pushing to a branch no longer deploys. Changes still flow `development` → `uat` → `master`; CI refuses a tag in the wrong format or on a commit that isn't on its environment's branch.
+- CI runs the unit tests and build, pushes `map-web-admin:<tag>` (plus `:<sha>` and `:latest`) to SWR, then runs `deploy.sh --set web-admin=<tag>` on the node.
+- Release notes: after the deploy, CI publishes the tag as a GitHub Release (Releases page) with notes grouped from the commit messages (`feat:`, `fix:`, `refactor:` ...) since the previous release of the same kind. `-dev`/`-rc` are pre-releases. Preview before tagging: `scripts/release-notes.sh HEAD <previous tag>`.
+- Redeploy a release: run the environment's workflow from the Actions tab and pick the tag under "Use workflow from".
+- Rollback, on the node: `sudo /opt/jalat-map/deploy/scripts/deploy.sh --set web-admin=<earlier tag>` (`--show` lists the history).
 
 The repository secrets are the same as jalat-map-web's (`DEV_*`, `UAT_*`, `PROD_*`).
 
 The service, its edge routes and `OPS_ALLOW` belong to jalat-map-config. Until this image's first deploy, the platform runs the `web-admin` service with 0 replicas and `/admin/` returns 502.
-
-Rollback, on the node:
-
-```bash
-/opt/jalat-map/deploy/scripts/deploy.sh --set web-admin=<older sha>   # --show lists the history
-```
