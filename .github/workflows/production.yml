@@ -1,6 +1,6 @@
 name: CICD Workflow - Production
 
-# Every push to `master`: test, build, push to the production SWR, deploy to the production Swarm
+# Every tag vX.Y.Z (on `master`): test, build, push to the production SWR, deploy to the production Swarm
 # node. The steps are in build-and-deploy.yml. Repository secrets (names as in the other Jalat services):
 #   PROD_REGISTRY, PROD_SWR_ORG_NAME, PROD_REGION, PROD_ACCESS_KEY_ID, PROD_SWR_LOGIN_KEY   SWR
 #   PROD_HOSTNAME, PROD_USERNAME, PROD_HUAWEI_PRIVATE_KEY                                    ssh to the map node
@@ -8,8 +8,8 @@ name: CICD Workflow - Production
 
 on:
   push:
-    branches: [master]
-  workflow_dispatch:
+    tags: ['v*.*.*', '!v*.*.*-*']
+  workflow_dispatch:   # run it on a tag ("Use workflow from" → Tags) to redeploy that release
 
 concurrency:
   group: production
@@ -17,6 +17,8 @@ concurrency:
 
 jobs:
   build_and_deploy:
+    permissions:
+      contents: write   # the GitHub Release with the release notes
     uses: ./.github/workflows/build-and-deploy.yml
     with:
       environment: production
